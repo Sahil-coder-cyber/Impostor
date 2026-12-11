@@ -450,6 +450,24 @@ function finalizeVotes(code) {
   room.waitingForNextRound = true;
 }
 
+// After a player leaves mid-game, end it if one side can no longer lose. Returns true if the game ended.
+function checkWinAfterLeave(code) {
+  const room = rooms[code];
+  if (!room || !room.started || room.gameOver) return false;
+  const alive = room.players.filter(p => !p.eliminated);
+  const impostors = alive.filter(p => room.impostorIds.includes(p.id)).length;
+  const civilians = alive.length - impostors;
+  let winner = null, reason = '';
+  if (impostors === 0) { winner = 'civilians'; reason = 'All impostors have left or been voted out.'; }
+  else if (civilians <= impostors) { winner = 'impostor'; reason = 'Only impostors and too few civilians remain.'; }
+  if (!winner) return false;
+  clearTimeout(room.clueTimeout);
+  room.cluePhaseActive = false;
+  room.votingActive = false;
+  endGame(code, winner, reason);
+  return true;
+}
+
 // ---- Clue phase ----
 
 const CLUE_SECONDS = 30;
@@ -885,6 +903,7 @@ io.on('connection', (socket) => {
     if (room.host === socket.id) room.host = room.players[0].id;
     if (!room.started) io.to(code).emit('lobby_update', lobbyState(code));
     else io.to(code).emit('player_left', { name: socket.data.name });
+    if (checkWinAfterLeave(code)) return;
     if (wasCurrentClueTurn) {
       clearTimeout(room.clueTimeout);
       room.clueIndex++;
@@ -917,6 +936,7 @@ io.on('connection', (socket) => {
     if (room.host === socket.id) room.host = room.players[0].id;
     if (!room.started) io.to(code).emit('lobby_update', lobbyState(code));
     else io.to(code).emit('player_left', { name: socket.data.name });
+    if (checkWinAfterLeave(code)) return;
     if (wasCurrentClueTurn) {
       clearTimeout(room.clueTimeout);
       room.clueIndex++;
