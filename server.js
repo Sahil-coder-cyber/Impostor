@@ -441,6 +441,11 @@ function finalizeVotes(code) {
     endGame(code, 'impostor', 'All civilians have been eliminated.');
     return;
   }
+  // Impostors equal or outnumber civilians (e.g. 1 impostor vs 1 civilian): they can't be outvoted
+  if (aliveCiviliansLeft <= remaining) {
+    endGame(code, 'impostor', 'Only impostors and too few civilians remain.');
+    return;
+  }
 
   room.waitingForNextRound = true;
 }
