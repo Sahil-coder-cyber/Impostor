@@ -301,14 +301,14 @@ function recordGameResult(room, winner) {
   saveData();
 }
 
-function endGame(code, winner, reason) {
+function endGame(code, winner, reason, extra) {
   const room = rooms[code];
   if (!room) return;
   room.gameOver = true;
   if (room.isSolo) totalSoloGames++;
   else totalGamesPlayed++;
   const impostorNames = room.impostorIds.map(id => room.players.find(p => p.id === id)?.name).filter(Boolean);
-  io.to(code).emit('game_over', { winner, reason, impostorNames });
+  io.to(code).emit('game_over', { winner, reason, impostorNames, word: room.word, ...extra });
   recordGameResult(room, winner);
   broadcastRoomsList();
 }
@@ -396,6 +396,26 @@ function checkVoteComplete(code) {
   finalizeVotes(code);
 }
 
+function startVoting(code) {
+  const room = rooms[code];
+  if (!room || room.gameOver || room.votingActive) return;
+  room.votingActive = true;
+  room.votes = {};
+  const alive = room.players.filter(p => !p.eliminated);
+  io.to(code).emit('voting_started', { players: alive.map(p => ({ id: p.id, name: p.name })) });
+
+  if (room.isSolo) {
+    alive.filter(p => p.isBot).forEach(bot => {
+      const delay = 1500 + Math.random() * 2500;
+      setTimeout(() => {
+        if (!room.votingActive || room.votes[bot.id]) return;
+        room.votes[bot.id] = getBotVoteTarget(bot.id, room);
+        checkVoteComplete(code);
+      }, delay);
+    });
+  }
+}
+
 function finalizeVotes(code) {
   const room = rooms[code];
   if (!room) return;
@@ -428,8 +448,17 @@ function finalizeVotes(code) {
   const wasImpostor = room.impostorIds.includes(ejected.id);
   const remaining = impostorsRemainingNow();
   io.to(code).emit('vote_result', {
-    skipped: false, ejectedName: ejected.name, ejectedColor: ejected.color, wasImpostor, impostorsRemaining: remaining
+    skipped: false, ejectedName: ejected.name, ejectedColor: ejected.color, ejectedId: ejected.id,
+    wasImpostor, impostorsRemaining: remaining, isSolo: !!room.isSolo
   });
+
+  // Single player: bots can't carry on without the human, so being voted out ends the game
+  if (room.isSolo && !ejected.isBot) {
+    setTimeout(() => {
+      endGame(code, wasImpostor ? 'civilians' : 'impostor', 'You were voted out.', { ejectedYou: true });
+    }, 3200); // let the ejection animation play first
+    return;
+  }
 
   if (remaining === 0) {
     endGame(code, 'civilians', 'All impostors were voted out.');
@@ -495,7 +524,9 @@ function advanceClueTurn(code) {
 
   if (room.clueIndex >= room.clueOrder.length) {
     room.cluePhaseActive = false;
-    io.to(code).emit('clue_phase_complete');
+    io.to(code).emit('clue_phase_complete', { autoVote: !!room.isSolo });
+    // Single player: no "Call Vote" button, voting starts by itself
+    if (room.isSolo) setTimeout(() => startVoting(code), 2000);
     return;
   }
 
@@ -795,21 +826,7 @@ io.on('connection', (socket) => {
     if (!room || !room.started || room.gameOver || room.votingActive || room.cluePhaseActive) return;
     const caller = room.players.find(p => p.id === socket.id);
     if (!caller || caller.eliminated) return;
-    room.votingActive = true;
-    room.votes = {};
-    const alive = room.players.filter(p => !p.eliminated);
-    io.to(code).emit('voting_started', { players: alive.map(p => ({ id: p.id, name: p.name })) });
-
-    if (room.isSolo) {
-      alive.filter(p => p.isBot).forEach(bot => {
-        const delay = 1500 + Math.random() * 2500;
-        setTimeout(() => {
-          if (!room.votingActive || room.votes[bot.id]) return;
-          room.votes[bot.id] = getBotVoteTarget(bot.id, room);
-          checkVoteComplete(code);
-        }, delay);
-      });
-    }
+    startVoting(code);
   });
 
   socket.on('cast_vote', ({ target }) => {

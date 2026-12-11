@@ -547,16 +547,22 @@ function showLeaderboard() {
   });
 }
 
-socket.on('clue_phase_complete', () => {
+socket.on('clue_phase_complete', ({ autoVote } = {}) => {
   clearInterval(clueTimerInterval);
   if (isSpectating) {
     document.getElementById('spectate-turn-label').textContent = 'Clue round done — voting may begin.';
     document.getElementById('spectate-timer').textContent = '';
     return;
   }
-  document.getElementById('clue-turn-label').textContent = 'Clue round finished — discuss, then call a vote!';
   document.getElementById('clue-timer').textContent = '';
   document.getElementById('clue-input-row').style.display = 'none';
+  if (autoVote) {
+    // Single player: voting starts by itself
+    document.getElementById('clue-turn-label').textContent = 'Clue round finished — voting starts now!';
+    document.getElementById('btn-call-vote').style.display = 'none';
+    return;
+  }
+  document.getElementById('clue-turn-label').textContent = 'Clue round finished — discuss, then call a vote!';
   document.getElementById('btn-call-vote').style.display = 'block';
 });
 
@@ -728,7 +734,7 @@ socket.on('voting_started', ({ players }) => {
   });
 });
 
-socket.on('vote_result', ({ skipped, ejectedName, ejectedColor, wasImpostor, impostorsRemaining }) => {
+socket.on('vote_result', ({ skipped, ejectedName, ejectedColor, ejectedId, wasImpostor, impostorsRemaining, isSolo }) => {
   if (!skipped && ejectedName) {
     const p = gamePlayers.find(p => p.name === ejectedName);
     if (p) { p.eliminated = true; renderGamePlayerRow(); }
@@ -763,18 +769,20 @@ socket.on('vote_result', ({ skipped, ejectedName, ejectedColor, wasImpostor, imp
     wrap.classList.add('ejecting');
     playEjectSting();
 
-    document.getElementById('result-title').textContent = `${ejectedName} was voted out`;
+    const iWasEjected = ejectedId === socket.id || (!!myName && ejectedName === myName);
+    document.getElementById('result-title').textContent = iWasEjected ? 'You were voted out' : `${ejectedName} was voted out`;
     document.getElementById('result-detail').textContent = '...';
     document.getElementById('impostors-remaining').textContent = '';
     document.getElementById('btn-result-continue').style.display = 'none';
-
-    const iWasEjected = ejectedName === myName;
     setTimeout(() => {
+      const who = iWasEjected ? 'You were' : `${ejectedName} was`;
       document.getElementById('result-detail').textContent = wasImpostor
-        ? `${ejectedName} was the IMPOSTOR!`
-        : `${ejectedName} was NOT the impostor.`;
+        ? `${who} the IMPOSTOR!`
+        : `${who} NOT the impostor.`;
       document.getElementById('impostors-remaining').textContent = `Impostors remaining: ${impostorsRemaining}`;
-      if (iWasEjected) {
+      if (iWasEjected && isSolo) {
+        // Single player: the game ends by itself, "Back to Home" appears with the final result
+      } else if (iWasEjected) {
         document.getElementById('btn-spectate-ejected').style.display = 'inline-block';
         document.getElementById('btn-home-ejected').style.display = 'inline-block';
       } else {
@@ -800,7 +808,7 @@ socket.on('guess_result', ({ correct, attemptsLeft }) => {
   }
 });
 
-socket.on('game_over', ({ winner, reason, impostorNames }) => {
+socket.on('game_over', ({ winner, reason, impostorNames, word, ejectedYou }) => {
   if (isSpectating) {
     const status = document.getElementById('spectate-status');
     status.textContent = (winner === 'civilians' ? 'Civilians Win! ' : 'Impostor Wins! ') + reason;
@@ -811,8 +819,13 @@ socket.on('game_over', ({ winner, reason, impostorNames }) => {
   showScreen('screen-result');
   document.getElementById('eject-stage').style.display = 'none';
   document.getElementById('impostors-remaining').textContent = '';
-  document.getElementById('result-title').textContent = winner === 'civilians' ? 'Civilians Win!' : 'Impostor Wins!';
-  document.getElementById('result-detail').textContent = reason;
+  document.getElementById('btn-spectate-ejected').style.display = 'none';
+  document.getElementById('btn-home-ejected').style.display = 'none';
+  document.getElementById('result-title').textContent = ejectedYou
+    ? 'You were voted out'
+    : (winner === 'civilians' ? 'Civilians Win!' : 'Impostor Wins!');
+  document.getElementById('result-detail').textContent =
+    reason + (word ? ` The word was ${word.toUpperCase()}.` : '');
 
   const reveal = document.getElementById('impostor-reveal');
   if (impostorNames && impostorNames.length) {
